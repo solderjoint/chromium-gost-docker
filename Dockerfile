@@ -1,6 +1,9 @@
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
+ENV LANG=C.UTF-8
+# Browser UI language (override with -e LANGUAGE=... if needed)
+ENV LANGUAGE=ru
 
 # Runtime dependencies required by the chromium-gost .deb, plus xdg/desktop
 # helpers its postinst script insists on (xdg-icon-resource,
@@ -14,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-noto-cjk \
         jq \
         libasound2 \
+        libasound2-plugins \
         libatk-bridge2.0-0 \
         libatk1.0-0 \
         libatspi2.0-0 \
@@ -21,7 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libcups2 \
         libcurl4 \
         libdbus-1-3 \
+        libegl1 \
         libgbm1 \
+        libgl1 \
+        libgl1-mesa-dri \
+        libgles2 \
         libglib2.0-0 \
         libgtk-3-0 \
         libnspr4 \
@@ -41,6 +49,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         wget \
         xdg-utils \
     && rm -rf /var/lib/apt/lists/*
+
+# GTK ibus input-method module: lets the browser follow the host's ibus
+# layout switching (e.g. Russian via Super+Space) when the session bus and
+# ibus socket are passed through by run.sh.
+# libasound2-plugins routes chromium's ALSA output to the host PulseAudio/
+# PipeWire socket passed through by run.sh (chromium links libasound, not
+# libpulse, so PULSE_SERVER alone is not enough).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ibus-gtk3 \
+        libasound2-plugins \
+    && rm -rf /var/lib/apt/lists/*
+
+# Make ALSA send everything to the pulse plugin (honours PULSE_SERVER).
+RUN printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' \
+    > /etc/asound.conf
 
 # Install Chromium-Gost from the official .deb (fetched by fetch.sh).
 COPY artifacts/chromium-gost-*.deb /tmp/chromium-gost.deb

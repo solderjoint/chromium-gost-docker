@@ -16,6 +16,15 @@ if ! id -u "$RUN_UID" >/dev/null 2>&1; then
 fi
 RUN_USER="$(id -nu "$RUN_UID")"
 
+# Downloads default to ~/Downloads, which would be ephemeral; symlink it into
+# the persistent volume (before the ownership pass so both dirs get chowned).
+if [ ! -L "$USER_HOME/Downloads" ]; then
+    rm -rf "$USER_HOME/Downloads"
+    ln -s "$USER_HOME/data/downloads" "$USER_HOME/Downloads"
+fi
+mkdir -p "$USER_HOME/data/downloads"
+chown -R "$RUN_UID:$RUN_UID" "$USER_HOME/data/downloads" 2>/dev/null || true
+
 # Align ownership of the mounted data dir (skip read-only mounts like the
 # .Xauthority bind).
 find "$USER_HOME" -maxdepth 1 -not -path "$USER_HOME" | while read -r entry; do
@@ -25,4 +34,27 @@ find "$USER_HOME" -maxdepth 1 -not -path "$USER_HOME" | while read -r entry; do
 done
 
 cd "$USER_HOME"
-exec runuser -u "$RUN_USER" -- chromium-gost --no-first-run --no-sandbox --password-store=basic "$@"
+
+# Clear stale singleton links left by a previous container that died
+# uncleanly. Otherwise Chromium refuses to start ("profile in use on another
+# computer") and cannot even show the recovery dialog (no zenity inside).
+# Safe here: run.sh enforces a single container with this name, so no second
+# live instance can hold the lock.
+PROFILE_DIR="$USER_HOME/data/profile"
+rm -f "$PROFILE_DIR/SingletonLock" "$PROFILE_DIR/SingletonCookie" "$PROFILE_DIR/SingletonSocket"
+
+# --no-sandbox only when we have no choice (i.e. chrome would run as root);
+# as a regular user the real Chromium sandbox engages and the
+# "unsupported command-line flag" warning bar stays away.
+SANDBOX_FLAGS=()
+if [ "$RUN_UID" = "0" ]; then
+    SANDBOX_FLAGS+=(--no-sandbox)
+fi
+
+# Keep the whole Chromium profile inside the mounted volume so history,
+# cookies, session state and certificates survive container removal.
+# (Without this the profile would live in ~/.config/chromium-gost inside the
+# container and be lost with it.)
+exec runuser -u "$RUN_USER" -- chromium-gost --no-first-run --password-store=basic \
+    --user-data-dir="$USER_HOME/data/profile" \
+    "${SANDBOX_FLAGS[@]}" "$@"
